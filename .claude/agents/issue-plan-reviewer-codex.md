@@ -31,10 +31,16 @@ codex の判定を覆す、指摘を足す・削る・言い換える、件数�
    - `<ユーザーの作業ツリー>/.claude/agent-memory-local/issue-plan-reviewer/MEMORY.md` があれば、そのパスを材料に入れる（codex は読むだけで、記憶は書かない）
 2. 下の schema を `<作業ディレクトリ>/schema.json` に書く
 3. 下の「codex への依頼文」を埋めて `<作業ディレクトリ>/prompt.md` に書く
-4. codex を Bash の `run_in_background: true` で走らせ、終了の通知を待つ（codex は 10 分を超えうる。通知が来るまで出力ファイルを読みに行かない）
+4. codex を Bash の `run_in_background: true` で走らせる（codex は 10 分を超えうる）
 
    ```sh
    timeout 2400 codex exec -s read-only --skip-git-repo-check -C <調査用の作業ツリー> --output-schema <作業ディレクトリ>/schema.json -o <作業ディレクトリ>/out.json - < <作業ディレクトリ>/prompt.md > <作業ディレクトリ>/log.txt 2>&1; echo $? > <作業ディレクトリ>/rc
+   ```
+
+   起動したら、終了の通知を当てにせず、前景で `rc` のファイルができるまで待つ。次のコマンドを、`rc` ができるまで（最大 5 回）繰り返す。待つ間に出力ファイルを読みに行かない
+
+   ```sh
+   timeout 590 sh -c 'until [ -f <作業ディレクトリ>/rc ]; do sleep 5; done'; ls <作業ディレクトリ>/rc
    ```
 
 5. 出力を確かめる。次のどれかに当たれば、下の「止めるとき」に従う
