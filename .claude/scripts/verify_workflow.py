@@ -9,6 +9,8 @@ args.modules に渡す）。期待する status はモジュールの有無か�
   - 依存の連鎖で、依存する issue の base が依存先のマージのコミットになる
   - ports が false なら portBase の無い args で動く
   - Sonnet の振り分け（学びの表の L044）: dryRunModels の trace で、段階ごとの model と effort の上書きが期待どおりか
+  - args.writer と args.planReview: 書く側（planner / implementer）が writer のモデルと定義の effort になり、プランレビューが
+    codex 用の定義に向き、PR レビュー・最終確認・マージ・PR の検索の型と振り分けが変わらないか
 
 使い方:
   python3 verify_workflow.py <issue-workflow.js> [--modules split=false,gate=false] [--dryrun <dryrun.mjs>] [--verbose]
@@ -138,6 +140,46 @@ def model_cases(mods):
     ]
 
 
+# writer を渡したときの、agentType ごとの (model, effort) の期待値。表に無い型は O（定義のまま）
+WRITER_EXPECT = {'issue-planner': ('fable', None), 'issue-implementer': ('fable', None), 'issue-merger': S, 'issue-pr-lookup': H}
+# label の接頭辞ごとの agentType の期待値（Review plan は planReview で変わる）
+FIXED_TYPES = {'PR review': 'issue-pr-reviewer', 'Final gate': 'issue-final-gate', 'Merge': 'issue-merger'}
+
+
+def writer_cases(mods):
+    """writer と planReview の振り分けの検査。(名前, dryRun, issues, 追加の args, 必ず立つ label)。"""
+    one = lambda **kw: [{'n': 1, 'branch': 'x', 'ui': True, **kw}]
+    both = {'writer': 'fable', 'planReview': 'codex'}
+    gate_fix = ['Fix PR #1001 gate r1'] if mods['gate'] else []
+    return [
+        ('writer-plan2', {'1': 'plan2'}, one(), both, ['Triage #1', 'Plan #1 v1', 'Review plan #1 r1', 'Plan #1 v2', 'Review plan #1 r2', 'Implement #1', 'Merge PR #1001']),
+        ('writer-deviation', {'1': 'deviation'}, one(), both, ['Implement #1 (続き 1)', 'Review plan #1 r2']),
+        ('writer-tier-none-deviation', {'1': 'tier-none-deviation'}, one(), both, ['Plan #1 v1', 'Review plan #1 r1', 'Implement #1 (続き プラン)']),
+        ('writer-fixes', {'1': 'pr2-gate'}, one(), both, ['Fix PR #1001 r1', 'PR review #1001 r2'] + gate_fix),
+        ('writer-conditions', {'1': 'pr-conditions'}, one(), both, ['Fix conditions PR #1001']),
+        ('writer-rebase', {'1': 'conflict'}, one(), both, ['Rebase PR #1001 (1)', 'Merge PR #1001 (retry 1)']),
+        ('writer-lookup', {'1': 'status-only'}, one(), both, ['Lookup #1']),
+        # writer だけ: プランレビューは元の定義のまま
+        ('writer-only', {'1': 'plan2'}, one(), {'writer': 'fable'}, ['Plan #1 v1', 'Review plan #1 r1']),
+    ]
+
+
+def check_writer(trace, extra, must):
+    """writer / planReview を渡した dry run の trace を、agentType ごとの期待値と突き合わせる。"""
+    review = 'issue-plan-reviewer-codex' if extra.get('planReview') == 'codex' else 'issue-plan-reviewer'
+    types = {**FIXED_TYPES, 'Review plan': review}
+    got = {t['label']: t for t in trace}
+    bad = [f'{l} が立たない' for l in must if l not in got]
+    for l, t in got.items():
+        want = WRITER_EXPECT.get(t['agentType'], O)
+        if (t['model'], t['effort']) != want:
+            bad.append(f"{l}（{t['agentType']}）が {t['model'] or '定義'}/{t['effort'] or '定義'}（期待は {want[0] or '定義'}/{want[1] or '定義'}）")
+        for prefix, ty in types.items():
+            if l.startswith(prefix) and t['agentType'] != ty:
+                bad.append(f"{l} の型が {t['agentType']}（期待は {ty}）")
+    return bad
+
+
 def check_models(mods, trace, expect, must):
     """dryRunModels の trace を期待値と突き合わせ、外れた項目の説明の列を返す。"""
     got = {t['label']: (t['model'], t['effort']) for t in trace}
@@ -228,6 +270,21 @@ def main():
             print(f'| {name} | NG: {p.stderr.strip().splitlines()[-1][:120]} |')
             continue
         why = check_models(mods, json.loads(p.stdout)['result'].get('trace', []), expect, must)
+        ng += bool(why)
+        print(f"| {name} | {'OK' if not why else 'NG: ' + '、'.join(why)} |")
+    print('\n| writer / planReview | 判定 |\n|--|--|')
+    for name, dry, issues, extra, must in writer_cases(mods):
+        args = {'issues': issues, 'base': '0000000', 'scratchpad': '/tmp/dry', 'repoDir': '/tmp/dry/repo',
+                'trailers': {'coAuthoredBy': 'a', 'claudeSession': 'b', 'sessionUrl': 'c'}, 'dryRun': dry, 'modules': override,
+                'dryRunModels': True, **extra}
+        if ports:
+            args['portBase'] = 5600
+        p = subprocess.run(['node', o.dryrun, o.script, json.dumps(args), '--quiet'], capture_output=True, text=True)
+        if p.returncode:
+            ng += 1
+            print(f'| {name} | NG: {p.stderr.strip().splitlines()[-1][:120]} |')
+            continue
+        why = check_writer(json.loads(p.stdout)['result'].get('trace', []), extra, must)
         ng += bool(why)
         print(f"| {name} | {'OK' if not why else 'NG: ' + '、'.join(why)} |")
     print(f'\nNG {ng} 件')
