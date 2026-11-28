@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(gh issue close:*)",
+      "Bash(gh issue edit:*)",
+      "Bash(git -C * push --force-with-lease*)",
+      "Bash(git push --force-with-lease:*)"
+    ]
+  }
+}
