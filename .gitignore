@@ -1,0 +1,13 @@
+# Local notes (not published)
+.local/
+
+# Editors and OS
+.DS_Store
+*.swp
+.vscode/
+.idea/
+
+# Claude Code local state
+.claude/settings.local.json
+.claude/agent-memory-local/
+.claude/issue-workflow.local.env
