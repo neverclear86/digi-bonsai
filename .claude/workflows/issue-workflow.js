@@ -38,7 +38,10 @@ export const meta = {
 //   modules:    dry run のときだけ CONFIG.modules を上書きする（モジュールを切った流れを確かめるため。実行では無視する）
 //   sonnet:     false なら Sonnet に振る段階（定数 SONNET の説明）も定義の frontmatter のモデル（opus）で立てる（比較と切り戻しのため。既定は true）
 //   haiku:      false なら Haiku に振る段階（定数 HAIKU の説明）を Haiku 導入前の振り分け（sonnet に従う）に戻す（比較と切り戻しのため。既定は true）
-//   dryRunModels: true なら dry run の trace に label と、上書きした model / effort を入れる（振り分けと昇格を確かめるため）
+//   writer:     モデル名（例 'fable'）。あれば判定・プラン・版上げ（issue-planner）と、実装・指摘への対応・条件の取り込み・rebase（issue-implementer）を
+//               すべてそのモデルで立て、SONNET への振り下げと昇格を無効にする。effort は定義の frontmatter のまま（仕様の issue のため。既定は省略）
+//   planReview: 'codex' ならプランレビューを issue-plan-reviewer-codex（判定を codex CLI に任せる定義）で立てる。返す schema と振る舞いは issue-plan-reviewer と同じ（既定は省略）
+//   dryRunModels: true なら dry run の trace に label と agentType と、上書きした model / effort を入れる（振り分けと昇格を確かめるため）
 // ---------------------------------------------------------------------------
 
 // --- リポジトリごとの設定 ------------------------------------------------------
@@ -103,6 +106,11 @@ const SONNET = a.sonnet === false ? {} : { model: 'sonnet', effort: 'high' }
 // Haiku は抜き出しと構造化の作業で Sonnet の medium 以上を安く出すが、コマンドを何往復も回す作業では同じ費用の Sonnet に負ける。
 // low は長い依頼文で検索や確認を飛ばしやすいので使わない。プロンプトが 100K トークンを超えると単価が 5 倍になるので、長く読む段階には振らない
 const HAIKU = a.haiku === false ? { ...SONNET, effort: 'low' } : { model: 'haiku', effort: 'medium' }
+// args.writer があれば、書く側の定義（WRITER_TYPES）の呼び出しは、上の振り分けに関わらずそのモデルと frontmatter の effort で立てる
+if (a.writer !== undefined && (typeof a.writer !== 'string' || !a.writer)) throw new Error('args.writer はモデル名の文字列で渡す（例 fable）')
+if (a.planReview !== undefined && a.planReview !== 'codex') throw new Error(`args.planReview は 'codex' か省略にする（${a.planReview}）`)
+const WRITER_TYPES = ['issue-planner', 'issue-implementer']
+const PLAN_REVIEWER = a.planReview === 'codex' ? 'issue-plan-reviewer-codex' : 'issue-plan-reviewer'
 
 // --- スキーマ（エージェントの型ごとに 1 つ。型・モデル・effort・スキーマが同じ agent はキャッシュの接頭辞を共有する） ---
 const VERDICT = { type: 'string', enum: ['APPROVE', 'REQUEST CHANGES', 'NEEDS_USER'] }
@@ -262,7 +270,8 @@ const trace = []
 
 /** エージェントを 1 体立て、null（打ち切りや落ちた）を段階つきの例外にする */
 async function call(stage, label, prompt, opts) {
-  if (dry) trace.push(a.dryRunPrompts ? { label, prompt } : a.dryRunModels ? { label, model: opts.model || null, effort: opts.effort || null } : label)
+  if (a.writer && WRITER_TYPES.includes(opts.agentType)) { const { model, effort, ...rest } = opts; opts = { ...rest, model: a.writer } }
+  if (dry) trace.push(a.dryRunPrompts ? { label, prompt } : a.dryRunModels ? { label, agentType: opts.agentType, model: opts.model || null, effort: opts.effort || null } : label)
   const result = dry ? fake(label, opts, prompt) : await agent(prompt, { ...opts, label })
   if (result === null || result === undefined) throw new StageError(stage, `${label} が結果を返さなかった`)
   return result
@@ -585,7 +594,7 @@ async function planStage(e, issue, state, prReviewUrl) {
     // 前の実行から続けるとき、ラウンド 1 のレビューは前の実行の最後のレビューとの照合になる
     const rev = await call('plan-review', `Review plan #${e.n} r${r}`,
       r === 1 && !issue.prevPlan ? P.review1(e, plan.after) : P.reviewNext(e, v, r, plan.file || `${PLANS}/${e.n}-v${v}.md`, r === 1 ? issue.prevReview : `${PLANS}/${e.n}-r${r - 1}.md`, plan.after),
-      { agentType: 'issue-plan-reviewer', phase: 'プラン', schema: S.planReviewer })
+      { agentType: PLAN_REVIEWER, phase: 'プラン', schema: S.planReviewer })
     state.planRounds = r
     if (rev.verdict === 'NEEDS_USER') return { blocked: { stage: 'plan-review', questions: rev.questions || rev.headings } }
     if (rev.verdict === 'APPROVE') {
@@ -612,7 +621,7 @@ async function revisePlan(e, state, reportFile, why) {
   if (v) state.version = v
   state.planRounds++
   const r = state.planRounds
-  const rev = await call('replan-review', `Review plan #${e.n} r${r}`, P.reviewNext(e, v, r, plan.file, null), { agentType: 'issue-plan-reviewer', phase: 'プラン', schema: S.planReviewer })
+  const rev = await call('replan-review', `Review plan #${e.n} r${r}`, P.reviewNext(e, v, r, plan.file, null), { agentType: PLAN_REVIEWER, phase: 'プラン', schema: S.planReviewer })
   if (rev.verdict !== 'APPROVE') return { blocked: { stage: 'replan-review', questions: rev.questions || rev.headings || ['版を上げたプランが承認されない'] } }
   if (!rev.postUrl) throw new StageError('replan-review', `#${e.n} の版上げは APPROVE だが投稿の URL が無い`)
   state.postUrl = rev.postUrl
@@ -1031,7 +1040,7 @@ function fake(label, opts, prompt) {
     if (sc === 'plan-after' && label.startsWith('Plan')) return { status: 'plan', file: `${PLANS}/${n}-v${v}.md`, summary: `v${v}`, after: [Number(n) - 1] }
     return { status: 'plan', file: `${PLANS}/${n}-v${v || 'next'}.md`, summary: `v${v}` }
   }
-  if (t === 'issue-plan-reviewer') {
+  if (t === 'issue-plan-reviewer' || t === 'issue-plan-reviewer-codex') {
     if (sc === 'needs-user') return { verdict: 'NEEDS_USER', must: 0, should: 0, nit: 0, questions: ['A 案と B 案のどちらか'] }
     if (sc === 'replan-reject' && r >= 2) return { verdict: 'REQUEST CHANGES', must: 1, should: 0, nit: 0, headings: ['逸脱の解き方が受け入れ条件を満たさない'] }
     // prev-plan: issues[].prevPlan と組み、前の実行の版の次から始めて 2 ラウンドで APPROVE

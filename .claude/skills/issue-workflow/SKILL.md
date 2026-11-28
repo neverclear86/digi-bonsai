@@ -126,6 +126,9 @@ mkdir -p <scratchpad>/plans <scratchpad>/runs
 - **window**: 同時に進める件数。既定 4
 - **sonnet**: `false` にすると、Sonnet に振る段階（tier light のプランの版 1 と最初の実装、PR ごとに最初の指摘への対応、最初の rebase、マージ）も定義のモデル（opus）で立てる。ふりかえりの起票は別のワークフローなので、このスイッチでは変わらない。モデルを比べるときと切り戻すときに使う。既定は省略（Sonnet に振る）
 - **haiku**: `false` にすると、Haiku に振る段階（PR の検索）を Haiku の導入前の振り分け（`sonnet` に従い、sonnet / low か定義の opus / low）に戻す。モデルを比べるときと切り戻すときに使う。既定は省略（Haiku に振る）
+- **writer**: モデル名（`"fable"` など）を渡すと、書く側の全呼び出し（`issue-planner` の判定・プラン・版上げと、`issue-implementer` の実装・指摘への対応・条件の取り込み・rebase）をそのモデルで立てる。effort は定義の frontmatter のまま（medium）で、`sonnet` の振り下げと昇格はこれらの呼び出しでは効かない。マージ（`issue-merger`）と PR の検索（`issue-pr-lookup`）、PR レビューと最終確認は変わらない。既定は省略（上の振り分け）
+- **planReview**: `"codex"` を渡すと、プランレビューを `issue-plan-reviewer-codex` で立てる。この定義はレビューの判断を codex CLI（`codex exec -s read-only`、モデルと effort はユーザーの codex の設定のまま）にさせ、判定と指摘を改変せずにレビューのファイルと issue の投稿に書き写す（出どころに「レビュー: codex」と書く）。返す schema、ファイルの置き場、APPROVE の投稿は `issue-plan-reviewer` と同じ。codex が失敗・打ち切り・読めない出力で終わったときは `NEEDS_USER`（`blocked`、stage `plan-review`）で返る。既定は省略（`issue-plan-reviewer`）
+- **仕様の issue**: `protocol/` の仕様書の issue（ラベル `docs` で `protocol/` を変えるもの）は、仕様がすべての基盤なので `writer: "fable"` と `planReview: "codex"` の両方を付けて起動する。仕様の issue とそれ以外（CLI の実装など）が混ざるときは、実行を分けて、それ以外は両方を省略する
 - **tier の固定**: 判定をやり直したくない再開のときは `issues[].tier` に `none` / `light` / `full` を書く。判定の段階が飛ぶ
 - **マージをユーザーに残す issue**: `issues[].noMerge: true` にする。最終確認の APPROVE の後にマージの段階が飛び、`stalled`（reason が `noMerge:`）で返る。これは失敗ではないので、ユーザーに PR のマージを頼む
 - **既存のプラン**: issue に承認済みの「## 実装プラン（版 N）」があれば、そのコメントの URL を `planUrl` に書く。判定とプランを飛ばして実装から始める
