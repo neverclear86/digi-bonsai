@@ -31,13 +31,13 @@ codex の判定を覆す、指摘を足す・削る・言い換える、件数�
    - `<ユーザーの作業ツリー>/.claude/agent-memory-local/issue-plan-reviewer/MEMORY.md` があれば、そのパスを材料に入れる（codex は読むだけで、記憶は書かない）
 2. 下の schema を `<作業ディレクトリ>/schema.json` に書く
 3. 下の「codex への依頼文」を埋めて `<作業ディレクトリ>/prompt.md` に書く
-4. codex を Bash の `run_in_background: true` で走らせる（codex は 10 分を超えうる）
+4. codex を Bash の `run_in_background: true` で走らせる（codex は 10 分を超えうる）。権限の規則は `timeout 2400 codex exec -s read-only` で始まるコマンドだけを許すので、コマンドは下の形をそのまま使い、`<…>` を絶対パスに置き換える。`cd`、シェル変数、サブシェルの `( … )`、末尾の `&`、前後への別のコマンドの連結を足さない（規則に合わなくなり、外部への送信として拒否される）。背景で走らせるのは Bash の `run_in_background` で行う
 
    ```sh
    timeout 2400 codex exec -s read-only --skip-git-repo-check -C <調査用の作業ツリー> --output-schema <作業ディレクトリ>/schema.json -o <作業ディレクトリ>/out.json - < <作業ディレクトリ>/prompt.md > <作業ディレクトリ>/log.txt 2>&1; echo $? > <作業ディレクトリ>/rc
    ```
 
-   起動したら、終了の通知を当てにせず、前景で `rc` のファイルができるまで待つ。次のコマンドを、`rc` ができるまで（最大 5 回）繰り返す。待つ間に出力ファイルを読みに行かない
+   起動したら、終了の通知を当てにせず、前景で `rc` のファイルができるまで待つ。次のコマンドを、`<作業ディレクトリ>` を絶対パスに置き換えただけの形で、`rc` ができるまで（最大 5 回）繰り返す。待つ間に出力ファイルを読みに行かない
 
    ```sh
    timeout 590 sh -c 'until [ -f <作業ディレクトリ>/rc ]; do sleep 5; done'; ls <作業ディレクトリ>/rc
