@@ -1,6 +1,6 @@
 {
   "kit": "issue-workflow-kit",
-  "kitCommit": "a8159e8d3dbdb32dedf652cc1bf4bdf2ff3c86be",
+  "kitCommit": "0398ebc5915483684198c21699c9fa38c4bcbe41",
   "config": {
     "values": {
       "REPO": "neverclear86/digi-bonsai",
