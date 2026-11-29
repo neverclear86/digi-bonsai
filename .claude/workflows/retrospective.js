@@ -132,7 +132,7 @@ function parseLabel(label) {
   let m
   if ((m = label.match(/^Triage #(\d+)$/))) return { kind: 'triage', n: Number(m[1]), round: null }
   if ((m = label.match(/^Plan #(\d+)(?: v\d+| revise \d+)$/))) return { kind: 'plan', n: Number(m[1]), round: null }
-  if ((m = label.match(/^Review plan #(\d+) r(\d+)$/))) return { kind: 'planReview', n: Number(m[1]), round: Number(m[2]) }
+  if ((m = label.match(/^Review plan #(\d+) r(\d+)(?: \(fallback\))?$/))) return { kind: 'planReview', n: Number(m[1]), round: Number(m[2]) }
   if ((m = label.match(/^Implement #(\d+)(?: \(続き.*\))?$/))) return { kind: 'implement', n: Number(m[1]), round: null }
   if ((m = label.match(/^PR review #(\d+) r(\d+)$/))) return { kind: 'prReview', n: Number(m[1]), round: Number(m[2]) }
   if ((m = label.match(/^Final gate PR #(\d+)(?: r(\d+))?$/))) return { kind: 'gate', n: Number(m[1]), round: Number(m[2] || 1) }

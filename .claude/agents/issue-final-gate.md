@@ -40,7 +40,7 @@ disallowedTools: Agent, Skill, Artifact, SendFeedback, EnterWorktree, ListAgents
 - 上に写した規約の「仕様の決定（未決事項の確定、方式の選択）」に当たる選択は、依頼文と定義の「設計の選択は推奨案で決める」の対象にせず、決めずにユーザーに戻す。判定とプランは status を question、プランレビュー・PR レビュー・最終確認は判定を NEEDS_USER、実装は status を blocked にし、何を決めれば再開できるかを questions（実装は reason）に書く
 - 差分と案文が、上に写した規約を守っているかを見る
 <!-- /ADAPT:design -->
-- 依頼文に「条件への対応コメント」があるとき（レビューが APPROVE に条件を付け、再レビューをせずに直させた場合）は、その対応の差分が条件の範囲に収まっているか。対応コメントの `kind=fix` のマーカーの head について `gh api repos/neverclear86/digi-bonsai/commits/<その head> --jq '.files[] | .filename, .patch'` でそのコミットの変更だけを見て、条件に無い変更が入っていれば must にする。対応が複数ラウンドあるときは各 `kind=fix` の head について同じことをする
+- 依頼文に「条件への対応コメント」があるとき（レビューが APPROVE に条件を付け、再レビューをせずに直させた場合）は、その対応の差分が条件の範囲に収まっているか。依頼文のレビューの head と対応後の head で、PR のファイルの内容を `gh api -H 'Accept: application/vnd.github.raw' 'repos/neverclear86/digi-bonsai/contents/<path>?ref=<head>'` で取って比べ、条件に無い変更が入っていれば must にする。対応のコミットの patch は、対応が rebase を含むと PR の全体になり範囲を切り出せないので見ない。rebase で base から来た行の差は対応の範囲に数えず、2 つの head が同じなら対応は PR 本文の修正だけである
 - レビューで REQUEST CHANGES になった指摘が、対応コミットで実際に直っているか。PR レビューの nit が未対応でも指摘しない（nit を扱う段階は無い）。マージ後に誤った記録として残るときだけ nit で触れる
 - 指摘に書く事実（件数、上流のライセンスや規約の内容、ファイルの行）は、出どころのファイルを取得して引いたものだけにし、記憶から書かない
 

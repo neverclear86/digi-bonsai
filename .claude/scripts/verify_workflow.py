@@ -11,6 +11,8 @@ args.modules に渡す）。期待する status はモジュールの有無か�
   - Sonnet の振り分け（学びの表の L044）: dryRunModels の trace で、段階ごとの model と effort の上書きが期待どおりか
   - args.writer と args.planReview: 書く側（planner / implementer）が writer のモデルと定義の effort になり、プランレビューが
     codex 用の定義に向き、PR レビュー・最終確認・マージ・PR の検索の型と振り分けが変わらないか
+  - codex の利用上限: 上限で返ったプランレビューを同じラウンドのまま issue-plan-reviewer でやり直し、実行の残りの
+    プランレビューも issue-plan-reviewer で立て、結果の planReviewFallback に残すか
 
 使い方:
   python3 verify_workflow.py <issue-workflow.js> [--modules split=false,gate=false] [--dryrun <dryrun.mjs>] [--verbose]
@@ -164,6 +166,44 @@ def writer_cases(mods):
     ]
 
 
+CODEX = 'issue-plan-reviewer-codex'
+PLAIN = 'issue-plan-reviewer'
+
+
+def limit_cases():
+    """codex の利用上限での切り替えの検査。(名前, dryRun, issues, 追加の args, 期待する status の列,
+    {Review plan の label: agentType}（立つ Review plan の全部）, 期待する planReviewFallback の列)。"""
+    one = [{'n': 1, 'branch': 'x'}]
+    chain = [{'n': 1, 'branch': 'x'}, {'n': 2, 'branch': 'y', 'after': [1]}]
+    codex = {'planReview': 'codex'}
+    retried = {'Review plan #1 r1': CODEX, 'Review plan #1 r1 (fallback)': PLAIN}
+    return [
+        # 上限に当たった #1 はやり直し、その後に始まる #2 は最初から issue-plan-reviewer で立つ
+        ('codex-limit', {'1': 'codex-limit', '2': 'happy'}, chain, codex, ['merged', 'merged'], {**retried, 'Review plan #2 r1': PLAIN}, [True, True]),
+        # 受け渡し役が codexLimit を省いても、questions の文面で見分ける
+        ('codex-limit-text', {'1': 'codex-limit-text'}, one, codex, ['merged'], retried, [True]),
+        # 上限でない NEEDS_USER は切り替えずにユーザーに戻す
+        ('codex-needs-user', {'1': 'needs-user'}, one, codex, ['blocked'], {'Review plan #1 r1': CODEX}, [False]),
+        # planReview が無ければ codex は立たず、切り替えも起きない
+        ('codex-limit-off', {'1': 'codex-limit'}, one, {}, ['merged'], {'Review plan #1 r1': PLAIN}, [False]),
+    ]
+
+
+def check_limit(results, trace, want, types, fallback):
+    """codex の利用上限の dry run の結果と trace を期待値と突き合わせ、外れた項目の説明の列を返す。"""
+    bad = []
+    got = [r['status'] for r in results]
+    if got != want:
+        bad.append(f'status が {got}（期待は {want}）')
+    reviews = {t['label']: t['agentType'] for t in trace if t['label'].startswith('Review plan')}
+    if reviews != types:
+        bad.append(f'Review plan の型が {reviews}（期待は {types}）')
+    flags = [bool(r.get('planReviewFallback')) for r in results]
+    if flags != fallback:
+        bad.append(f'planReviewFallback が {flags}（期待は {fallback}）')
+    return bad
+
+
 def check_writer(trace, extra, must):
     """writer / planReview を渡した dry run の trace を、agentType ごとの期待値と突き合わせる。"""
     review = 'issue-plan-reviewer-codex' if extra.get('planReview') == 'codex' else 'issue-plan-reviewer'
@@ -285,6 +325,22 @@ def main():
             print(f'| {name} | NG: {p.stderr.strip().splitlines()[-1][:120]} |')
             continue
         why = check_writer(json.loads(p.stdout)['result'].get('trace', []), extra, must)
+        ng += bool(why)
+        print(f"| {name} | {'OK' if not why else 'NG: ' + '、'.join(why)} |")
+    print('\n| codex の利用上限 | 判定 |\n|--|--|')
+    for name, dry, issues, extra, want, types, fallback in limit_cases():
+        args = {'issues': issues, 'base': '0000000', 'scratchpad': '/tmp/dry', 'repoDir': '/tmp/dry/repo',
+                'trailers': {'coAuthoredBy': 'a', 'claudeSession': 'b', 'sessionUrl': 'c'}, 'dryRun': dry, 'modules': override,
+                'dryRunModels': True, **extra}
+        if ports:
+            args['portBase'] = 5600
+        p = subprocess.run(['node', o.dryrun, o.script, json.dumps(args), '--quiet'], capture_output=True, text=True)
+        if p.returncode:
+            ng += 1
+            print(f'| {name} | NG: {p.stderr.strip().splitlines()[-1][:120]} |')
+            continue
+        out = json.loads(p.stdout)['result']
+        why = check_limit(out['results'], out.get('trace', []), want, types, fallback)
         ng += bool(why)
         print(f"| {name} | {'OK' if not why else 'NG: ' + '、'.join(why)} |")
     print(f'\nNG {ng} 件')
