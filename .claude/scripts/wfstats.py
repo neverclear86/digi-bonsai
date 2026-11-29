@@ -453,6 +453,7 @@ def collect_rounds(runs_data):
     戻り値: (plan_rounds, pr_rounds, gate_rounds)
     """
     plan_rounds = {}  # (run_id, issue) -> {round: (verdict,must,should,nit)}
+    plan_fallback = set()  # ((run_id, issue), round)。issue-plan-reviewer でやり直したラウンド
     pr_rounds = {}     # (run_id, issue) -> {round: (verdict,must,should,nit)}
     gate_rounds = {}   # (run_id, issue) -> {round: verdict}
 
@@ -462,11 +463,17 @@ def collect_rounds(runs_data):
             if not a.result:
                 continue
             r = a.result
-            m = re.match(r'^Review plan #(\d+) r(\d+)$', a.label)
+            m = re.match(r'^Review plan #(\d+) r(\d+)( \(fallback\))?$', a.label)
             if m and 'verdict' in r:
                 key = (run['run_id'], m.group(1))
-                plan_rounds.setdefault(key, {})[int(m.group(2))] = (
-                    r['verdict'], r.get('must', 0), r.get('should', 0), r.get('nit', 0))
+                rnd = int(m.group(2))
+                # codex の利用上限でやり直したラウンドは、やり直し（label の末尾が (fallback)）の結果を採る。
+                # agents の並びは読み込みの順で決まらないので、先に来ても後に来てもやり直しを残す
+                if m.group(3):
+                    plan_fallback.add((key, rnd))
+                if m.group(3) or (key, rnd) not in plan_fallback:
+                    plan_rounds.setdefault(key, {})[rnd] = (
+                        r['verdict'], r.get('must', 0), r.get('should', 0), r.get('nit', 0))
                 continue
             m = re.match(r'^PR review #(\d+) r(\d+)$', a.label)
             if m and 'verdict' in r:

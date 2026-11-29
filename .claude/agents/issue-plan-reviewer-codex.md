@@ -109,10 +109,12 @@ codex が失敗した、打ち切られた、出力が読めない、投稿が�
 判定を NEEDS_USER、must・should・nit を 0 にし、questions に次の 1 件を書いて返す。
 
 - codex が完了しなかった、出力が読めない（手順 4、5）: レビューのファイルと issue には何も書かない。questions は `codex のプランレビューが完了しなかった（<rc、または読めなかった理由と log.txt の末尾の要点>。作業ディレクトリ <作業ディレクトリ>）。codex を直して再開するか、args.planReview を外して issue-plan-reviewer で再開するかを決める`
+- codex が利用上限で失敗した（上の 1 件目のうち、`log.txt` に `You've hit your usage limit` のような利用上限のエラーがあるもの）: 上の 1 件目のとおりに返し、加えて構造化出力の codexLimit を true にする。questions の「読めなかった理由」には「codex の利用上限」と書く（スクリプトがこの issue を issue-plan-reviewer でやり直し、実行の残りのプランレビューも切り替える）
 - codex は APPROVE を返したが投稿が失敗した（手順 7）: 手順 6 で書いたレビューのファイルはそのまま残し、file に入れる。questions は `codex のプランレビューは APPROVE だが、issue への投稿が失敗した（<post_comment.sh の出力の要点>。投稿の書き先 <書き先>）。手で投稿して planUrl で再開するかを決める`
 
 ## 返すもの
 構造化出力で、codex の判定、must と should と nit の件数、headings、レビューのファイル（file）、APPROVE のときは postUrl と conditions、NEEDS_USER のときは questions を返す。値は codex の出力のまま返す。blocked by を足せなかったときは relationProblem に書く。レビューの全文は返さない。
 codex は schema のために該当しない項目も空の配列で返すが、issue-plan-reviewer と同じく、該当しない項目は返さずに省く（ワークフローは空の配列を値ありとして扱う）。
 - conditions と postUrl は APPROVE のときだけ返す
+- codexLimit は codex が利用上限で失敗したときだけ返す
 - questions は NEEDS_USER のときだけ返す。codex の NEEDS_USER で questions が空なら、headings を questions に入れる

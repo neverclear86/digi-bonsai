@@ -40,7 +40,9 @@ export const meta = {
 //   haiku:      false なら Haiku に振る段階（定数 HAIKU の説明）を Haiku 導入前の振り分け（sonnet に従う）に戻す（比較と切り戻しのため。既定は true）
 //   writer:     モデル名（例 'fable'）。あれば判定・プラン・版上げ（issue-planner）と、実装・指摘への対応・条件の取り込み・rebase（issue-implementer）を
 //               すべてそのモデルで立て、SONNET への振り下げと昇格を無効にする。effort は定義の frontmatter のまま（仕様の issue のため。既定は省略）
-//   planReview: 'codex' ならプランレビューを issue-plan-reviewer-codex（判定を codex CLI に任せる定義）で立てる。返す schema と振る舞いは issue-plan-reviewer と同じ（既定は省略）
+//   planReview: 'codex' ならプランレビューを issue-plan-reviewer-codex（判定を codex CLI に任せる定義）で立てる。返す schema と振る舞いは issue-plan-reviewer と同じ（既定は省略）。
+//               codex が利用上限で失敗したら、その issue を同じラウンドのまま issue-plan-reviewer でやり直し（label の末尾は (fallback)）、
+//               実行の残りのプランレビューも issue-plan-reviewer で立てる。切り替えは log と結果の planReviewFallback に残る
 //   dryRunModels: true なら dry run の trace に label と agentType と、上書きした model / effort を入れる（振り分けと昇格を確かめるため）
 // ---------------------------------------------------------------------------
 
@@ -110,7 +112,8 @@ const HAIKU = a.haiku === false ? { ...SONNET, effort: 'low' } : { model: 'haiku
 if (a.writer !== undefined && (typeof a.writer !== 'string' || !a.writer)) throw new Error('args.writer はモデル名の文字列で渡す（例 fable）')
 if (a.planReview !== undefined && a.planReview !== 'codex') throw new Error(`args.planReview は 'codex' か省略にする（${a.planReview}）`)
 const WRITER_TYPES = ['issue-planner', 'issue-implementer']
-const PLAN_REVIEWER = a.planReview === 'codex' ? 'issue-plan-reviewer-codex' : 'issue-plan-reviewer'
+const CODEX_REVIEWER = 'issue-plan-reviewer-codex'
+const PLAN_REVIEWER = a.planReview === 'codex' ? CODEX_REVIEWER : 'issue-plan-reviewer'
 
 // --- スキーマ（エージェントの型ごとに 1 つ。型・モデル・effort・スキーマが同じ agent はキャッシュの接頭辞を共有する） ---
 const VERDICT = { type: 'string', enum: ['APPROVE', 'REQUEST CHANGES', 'NEEDS_USER'] }
@@ -143,6 +146,7 @@ const S = {
       postUrl: { type: 'string', description: 'APPROVE のときに issue に投稿したプランのコメントの URL' },
       conditions: { type: 'array', items: { type: 'string' }, description: 'APPROVE のとき、置換文か 1 行の追記で直る should をそのまま実装時の条件として列挙（投稿した版の「### 実装時の条件」と同じ）' },
       questions: { type: 'array', items: { type: 'string' }, description: 'NEEDS_USER のときの論点' },
+      codexLimit: { type: 'boolean', description: 'issue-plan-reviewer-codex だけが返す。codex が利用上限で失敗してレビューできなかったとき true（スクリプトが issue-plan-reviewer でやり直す）。それ以外は省く' },
       relationProblem: { type: 'string', description: '依頼された blocked by を issue に足せなかったとき（拒否など）の内容。足せたか、依頼が無ければ省く' },
     },
     required: ['verdict', 'must', 'should', 'nit'],
@@ -275,6 +279,35 @@ async function call(stage, label, prompt, opts) {
   const result = dry ? fake(label, opts, prompt) : await agent(prompt, { ...opts, label })
   if (result === null || result === undefined) throw new StageError(stage, `${label} が結果を返さなかった`)
   return result
+}
+
+// codex のプランレビューが利用上限で失敗したら true にする。上限は実行の中で回復しないので、以後のプランレビューは issue-plan-reviewer で立てる
+let codexLimited = false
+/** codex の受け渡し役が、codex の利用上限でレビューできずに返した結果か。構造化出力の codexLimit で見分ける。
+ * 受け渡し役が項目を省いたときに備え、受け渡しの失敗の形（NEEDS_USER、件数 0、レビューのファイル無し）の questions の文面も見る */
+const hitCodexLimit = (rev) => rev.codexLimit === true
+  || (rev.verdict === 'NEEDS_USER' && !rev.file && !(rev.must || rev.should || rev.nit) && (rev.questions || []).some((q) => /usage limit|利用上限/i.test(q)))
+/** issue-plan-reviewer に切り替えたプランレビューの依頼文に足す文。切り替えをレビューと投稿に残させる */
+const FALLBACK_NOTE = '\nこのレビューは、args.planReview の codex が利用上限で失敗したので issue-plan-reviewer に切り替えて行う。レビューのファイルの「## プランレビュー（ラウンド R）」の見出しの直後と、APPROVE のときの投稿の「## 実装プラン（版 V）」の見出しの直後に、空行と「レビュー: issue-plan-reviewer（codex の利用上限で切り替えた）」の 1 行を挟む。'
+
+/** プランレビューを 1 回立てる。args.planReview が codex で、codex が利用上限で失敗したら、その issue を同じラウンドのまま
+ * issue-plan-reviewer でやり直し（label の末尾は (fallback)）、実行の残りのプランレビューも issue-plan-reviewer で立てる。
+ * 切り替えは log と state.planReviewFallback（結果）に残し、依頼文（FALLBACK_NOTE）でレビューと投稿にも書かせる */
+async function reviewPlan(stage, label, prompt, e, state) {
+  const opts = { phase: 'プラン', schema: S.planReviewer }
+  if (PLAN_REVIEWER !== CODEX_REVIEWER) return call(stage, label, prompt, { agentType: PLAN_REVIEWER, ...opts })
+  let retry = ''
+  if (!codexLimited) {
+    const rev = await call(stage, label, prompt, { agentType: CODEX_REVIEWER, ...opts })
+    if (!hitCodexLimit(rev)) return rev
+    // 並列の issue は、切り替えの前に立てた codex がそれぞれ上限で返るので、返った結果ごとにやり直す
+    if (!codexLimited) log(`#${e.n}: codex のプランレビューが利用上限に達した。この実行の残りのプランレビューは issue-plan-reviewer で立てる`)
+    codexLimited = true
+    retry = ' (fallback)'
+  }
+  state.planReviewFallback = true
+  log(`#${e.n}: ${label} を issue-plan-reviewer で${retry ? 'やり直す' : '立てる'}（codex の利用上限）`)
+  return call(stage, `${label}${retry}`, `${prompt}${FALLBACK_NOTE}`, { agentType: 'issue-plan-reviewer', ...opts })
 }
 
 /** issue ごとの固定値（ポート、作業ツリー、docker のプロジェクト名）。ポートは実装側が +0〜+4、レビュー側が +5〜+9 で、用途の割り当ては定義の「環境」にある */
@@ -477,10 +510,11 @@ ${portsNote(e)}- コミットのトレーラー: 作業ツリーの \`git log\` 
 ${ciNote(pr)}${SAFETY}
 返答（構造化出力）: status は fixed、対応コメントの URL、head のコミット、ciPassed。`,
   // 経緯（tier、ラウンド数、条件）は「## まとめ」の材料でもあるので、最終確認の依頼文でそのまま渡す。
+  // 条件への対応の範囲は、レビューの head と対応後の head で PR のファイルの内容を比べさせる（対応が rebase だけ、PR 本文の修正だけのときも確かめられる）。
   // ラウンド数はこの実行で数えた分だけなので、planUrl で引き継いだ issue は前の実行のプランレビューが含まれない旨を添える
   gateCourse: (state) => `- この実行の経緯: tier ${state.tier}、プランのラウンド数 ${state.planRounds}${state.planInherited ? '（承認済みのプランを引き継いだので、前の実行のプランレビューは含まない）' : ''}、PR レビューのラウンド数 ${state.prRounds}、APPROVE に付いた条件 ${state.prConditionCount} 件、実装起因の must ${state.implMusts} 件
 - PR レビューが APPROVE を出した head: ${state.reviewApprovedHead}
-${state.conditionsUrl ? `- 条件への対応コメント: ${state.conditionsUrl}（対応後の head ${state.head}）。対応コメントのマーカーの head のコミットを \`gh api repos/${REPO}/commits/<その head> --jq '.files[] | .filename, .patch'\` で見て、対応の差分が条件 ${state.prConditionCount} 件の範囲に収まっているかも見る。範囲を超える変更があれば must にする\n` : ''}`,
+${state.conditionsUrl ? `- 条件への対応コメント: ${state.conditionsUrl}（対応後の head ${state.head}）。PR のファイル（\`gh pr diff ${state.pr} -R ${REPO} --name-only\`）ごとに、レビューの head ${state.reviewApprovedHead} と対応後の head ${state.head} の内容を \`gh api -H 'Accept: application/vnd.github.raw' 'repos/${REPO}/contents/<path>?ref=<head>'\` で取って比べ、対応の差分が条件 ${state.prConditionCount} 件の範囲に収まっているかも見る（対応の head のコミットの patch は、対応が rebase を含むと PR の全体になり範囲を切り出せないので見ない。rebase で base から来た行の差は対応の範囲に数えない。2 つの head が同じなら、対応は PR 本文の修正だけである）。範囲を超える変更があれば must にする\n` : ''}`,
   gate1: (e, state, issue) => `PR #${state.pr}（issue #${e.n}、head ${state.head}）の最終確認をしてほしい。
 - 最終確認のラウンド: ${state.gateRounds}（コメントのマーカーの round に使う）
 - ${state.postUrl ? `承認済みのプラン: ${state.postUrl}` : `承認済みのプランは無い（tier none）。照合の相手は issue #${e.n} の受け入れ条件と、PR 本文の「## 設計メモ」である`}
@@ -593,9 +627,8 @@ async function planStage(e, issue, state, prReviewUrl) {
     }
     r++
     // 前の実行から続けるとき、ラウンド 1 のレビューは前の実行の最後のレビューとの照合になる
-    const rev = await call('plan-review', `Review plan #${e.n} r${r}`,
-      r === 1 && !issue.prevPlan ? P.review1(e, plan.after) : P.reviewNext(e, v, r, plan.file || `${PLANS}/${e.n}-v${v}.md`, r === 1 ? issue.prevReview : `${PLANS}/${e.n}-r${r - 1}.md`, plan.after),
-      { agentType: PLAN_REVIEWER, phase: 'プラン', schema: S.planReviewer })
+    const rev = await reviewPlan('plan-review', `Review plan #${e.n} r${r}`,
+      r === 1 && !issue.prevPlan ? P.review1(e, plan.after) : P.reviewNext(e, v, r, plan.file || `${PLANS}/${e.n}-v${v}.md`, r === 1 ? issue.prevReview : `${PLANS}/${e.n}-r${r - 1}.md`, plan.after), e, state)
     state.planRounds = r
     if (rev.verdict === 'NEEDS_USER') return { blocked: { stage: 'plan-review', questions: rev.questions || rev.headings } }
     if (rev.verdict === 'APPROVE') {
@@ -622,7 +655,7 @@ async function revisePlan(e, state, reportFile, why) {
   if (v) state.version = v
   state.planRounds++
   const r = state.planRounds
-  const rev = await call('replan-review', `Review plan #${e.n} r${r}`, P.reviewNext(e, v, r, plan.file, null), { agentType: PLAN_REVIEWER, phase: 'プラン', schema: S.planReviewer })
+  const rev = await reviewPlan('replan-review', `Review plan #${e.n} r${r}`, P.reviewNext(e, v, r, plan.file, null), e, state)
   if (rev.verdict !== 'APPROVE') return { blocked: { stage: 'replan-review', questions: rev.questions || rev.headings || ['版を上げたプランが承認されない'] } }
   if (!rev.postUrl) throw new StageError('replan-review', `#${e.n} の版上げは APPROVE だが投稿の URL が無い`)
   state.postUrl = rev.postUrl
@@ -886,7 +919,7 @@ async function runIssue(issue, idx) {
   const e = env(issue, idx)
   const state = {
     n: issue.n, base: e.base, tier: TIERS.includes(issue.tier) ? issue.tier : null,
-    planRounds: 0, planInherited: false, version: 0, prRounds: 0, gateRounds: 0, fixes: 0, nits: 0, prConditionCount: 0, implMusts: 0, lessons: [], lessonsDone: false,
+    planRounds: 0, planInherited: false, planReviewFallback: false, version: 0, prRounds: 0, gateRounds: 0, fixes: 0, nits: 0, prConditionCount: 0, implMusts: 0, lessons: [], lessonsDone: false,
     designUrl: issue.designUrl || null, postUrl: null, postFile: null, conditions: null,
     pr: null, head: null, approveUrl: null, reviewApprovedHead: null, conditionsUrl: null,
     mergeSha: null, issueClosed: null, closedParents: [], openParent: null, gateUrl: null, rebaseGateUrl: null, rebaseGateHead: null,
@@ -1041,7 +1074,9 @@ function fake(label, opts, prompt) {
     if (sc === 'plan-after' && label.startsWith('Plan')) return { status: 'plan', file: `${PLANS}/${n}-v${v}.md`, summary: `v${v}`, after: [Number(n) - 1] }
     return { status: 'plan', file: `${PLANS}/${n}-v${v || 'next'}.md`, summary: `v${v}` }
   }
-  if (t === 'issue-plan-reviewer' || t === 'issue-plan-reviewer-codex') {
+  if (t === 'issue-plan-reviewer' || t === CODEX_REVIEWER) {
+    // codex-limit: codex の受け渡し役が利用上限を codexLimit で返す / codex-limit-text: 項目を省き questions の文面だけで返す（どちらも issue-plan-reviewer は通常どおり）
+    if (sc.startsWith('codex-limit') && t === CODEX_REVIEWER) return { verdict: 'NEEDS_USER', must: 0, should: 0, nit: 0, ...(sc === 'codex-limit' ? { questions: ['codex のプランレビューが完了しなかった（rc=1）'], codexLimit: true } : { questions: ["codex のプランレビューが完了しなかった（rc=1。log.txt の末尾は「You've hit your usage limit」）"] }) }
     if (sc === 'needs-user') return { verdict: 'NEEDS_USER', must: 0, should: 0, nit: 0, questions: ['A 案と B 案のどちらか'] }
     if (sc === 'replan-reject' && r >= 2) return { verdict: 'REQUEST CHANGES', must: 1, should: 0, nit: 0, headings: ['逸脱の解き方が受け入れ条件を満たさない'] }
     // prev-plan: issues[].prevPlan と組み、前の実行の版の次から始めて 2 ラウンドで APPROVE
