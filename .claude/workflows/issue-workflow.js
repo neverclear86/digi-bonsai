@@ -310,9 +310,10 @@ const reviewCiNote = () => MODULES.ci
 // --- 依頼文 -----------------------------------------------------------------
 /** 調査用の作業ツリーの取り出し方。依存先のマージで土台が進んだ後は、既存の作業ツリーも新しい土台に合わせさせる */
 const planWtNote = (e) => `${e.planWt}（無ければ \`git -C ${REPO_DIR} worktree add --detach ${e.planWt} ${e.base}\` で作る${e.depsMerged ? `。あれば \`git -C ${e.planWt} fetch -q origin ${BASE} && git -C ${e.planWt} checkout -q --detach ${e.base}\` で土台に合わせる` : ''}）`
-/** 依存先の承認済みプラン。依存先がマージされる前のプランとプランレビューの依頼文に添える */
-const depPlansNote = (e) => e.depPlans.length && !e.depsMerged
-  ? `- 依存先の承認済みプラン: ${e.depPlans.map((d) => `#${d.n} ${d.url}`).join('、')}（本文は \`gh api\` で読む）。依存先はまだマージされておらず、この issue の実装は依存先のマージの後に始まる。依存先のプランが足す関数・型・ルートなどは、土台に無くてもそのプランの記述どおりにあるものとして扱い、どの記述を前提にしたかをプランに書く\n`
+/** 依存先の承認済みプラン。依存先がマージされる前の判定とプランとプランレビューの依頼文に添える。
+ * triage が true なら判定の依頼文の結びにし、依存先の成果物が土台に無いことを理由に question で止めさせない */
+const depPlansNote = (e, triage = false) => e.depPlans.length && !e.depsMerged
+  ? `- 依存先の承認済みプラン: ${e.depPlans.map((d) => `#${d.n} ${d.url}`).join('、')}（本文は \`gh api\` で読む）。依存先はまだマージされておらず、この issue の実装は依存先のマージの後に始まる。依存先のプランが足す関数・型・ルートなどは、土台に無くてもそのプランの記述どおりにあるものとして扱い、${triage ? '依存先の issue が開いていることや、依存先が足すファイルが土台に無いことを理由に status を question にしない' : 'どの記述を前提にしたかをプランに書く'}\n`
   : ''
 /** プランが前提にした兄弟（planner の after）を、承認の投稿の後に issue の Relationships の blocked by に記録させる文 */
 const blockedByNote = (e, after) => after && after.length
@@ -354,7 +355,7 @@ const reviewSummaryNote = (state, r) => !MODULES.gate && MODULES.retro && !state
 const P = {
   triage: (e, issue) => `issue #${e.n} の tier を判定し、full なら分割するかどうかを決めてほしい（定義の「分割の判定」）。プランはまだ書かない。
 issue は \`gh issue view ${e.n} -R ${REPO} --json title,body,comments\` で読む。触るファイルの当たりは ${REPO_DIR} を \`ls\`、\`grep -n\`、\`wc -l\` で読むだけにし、build や実行はしない。
-${issue.note ? `- 補足: ${issue.note}\n` : ''}${decisions[e.n] ? `- ユーザーの決定: ${decisions[e.n]}\n` : ''}定義の「分割の判定」の基準で tier を none / light / full のいずれかにする。${MODULES.split ? 'full のときはまず分割を試み、サブ issue を作って status を split にする。分割できない理由があるときだけ tier を full のまま status を plan にし、その理由を summary に書く。' : 'このリポジトリではワークフローが issue を分割しない。full のときはサブ issue を作らず、分け方の案（部分ごとの題、担う受け入れ条件、見込みの行数、依存）を questions に書いて status を question にする。分けずに進める理由があるときだけ tier を full のまま status を plan にし、その理由を summary に書く。'}none と light は status を plan にして返す（何も投稿しない）。issue の前提が間違っているときは status を question にする。
+${depPlansNote(e, true)}${issue.note ? `- 補足: ${issue.note}\n` : ''}${decisions[e.n] ? `- ユーザーの決定: ${decisions[e.n]}\n` : ''}定義の「分割の判定」の基準で tier を none / light / full のいずれかにする。${MODULES.split ? 'full のときはまず分割を試み、サブ issue を作って status を split にする。分割できない理由があるときだけ tier を full のまま status を plan にし、その理由を summary に書く。' : 'このリポジトリではワークフローが issue を分割しない。full のときはサブ issue を作らず、分け方の案（部分ごとの題、担う受け入れ条件、見込みの行数、依存）を questions に書いて status を question にする。分けずに進める理由があるときだけ tier を full のまま status を plan にし、その理由を summary に書く。'}none と light は status を plan にして返す（何も投稿しない）。issue の前提が間違っているときは status を question にする。
 返答（構造化出力）: status、tier、split のときは subIssues（各サブ issue の番号と、先にマージされている必要がある兄弟の番号 after）、summary に見込みの行数とファイル数と「決めたこと」の件数。`,
   design: (e, issue) => `issue #${e.n} は UI を変える。プランの前にデザインの方針を決めて、issue にコメントしてほしい。
 issue は \`gh issue view ${e.n} -R ${REPO} --json title,body,comments\` で読む。UI のソースの場所と部品は定義の「環境」にある（${REPO_DIR} はユーザーの作業ツリーなので読むだけにする）。

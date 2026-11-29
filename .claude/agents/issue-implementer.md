@@ -72,6 +72,7 @@ disallowedTools: Agent, Skill, Artifact, SendFeedback, EnterWorktree, ListAgents
 - 指摘への対応や rebase で push するときも、上の「PR を作る前の検査」を通してから push する
 - このリポジトリに CI は無い。ciPassed は「PR を作る前の検査」を全部通したときだけ true にし、通らないまま返すときは false にして reason に落ちた検査と原因を書く
 - CI の確認が済んだら（CI の無いリポジトリでは PR を作ったら）`sh <作業ツリー>/.claude/scripts/pr_facts.sh <PR>` を回し、その表を「テストと検証」に貼り、`Closes` が表の「閉じる issue」と一致することを確かめて（`Refs` のときは表が「無し」のままでよい）`gh pr edit <PR> -R neverclear86/digi-bonsai --body-file <ファイル>` で本文を更新する（push のたびに貼り直す）。`pr_facts.sh` は `gh pr create` の後に回すこと
+- `pr_facts.sh` の表の「base の先端に対する遅れ」が 0 でないか、`mergeable` が `CONFLICTING` なら、下の「rebase を頼まれたら」の手順で rebase して push し、`pr_facts.sh` を回し直して本文を貼り直す
 
 ```
 ## 概要
