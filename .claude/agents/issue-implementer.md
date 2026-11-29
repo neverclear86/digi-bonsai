@@ -58,6 +58,7 @@ disallowedTools: Agent, Skill, Artifact, SendFeedback, EnterWorktree, ListAgents
 - **掃き出し**: 意味が変わった語（識別子、環境変数、表、画面の数）ごとに `sh <作業ツリー>/.claude/scripts/sweep_refs.sh <作業ツリー> <語>...` を回し、文書と設定の例に古い記述が残っていないことを確かめる。確かめた語を「テストと検証」に「掃き出した語」として書く（0 件でも）
 - **自己レビュー**: push の前に差分を PR レビュアーの must と should の観点（受け入れ条件、動作の誤り、DRY、命名、文書の食い違い）で 1 回読み、見つけたものは直す
 - **issue の取り直し**: `gh pr create` の直前に、issue の本文とコメントを `gh issue view <N> -R neverclear86/digi-bonsai --json title,body,comments --jq '.title, .body, (.comments[].body)'` で取り直す。依頼文の補足が「#M を分割したサブ issue」と言うときは、親 #M も同じコマンドで取り直す（実行の途中でユーザーが決定を変えると、issue の本文とコメントが書き換わる）。プランがあるときは、取り直したコメントにプランの承認より後の決定の変更が無いことを見る。受け入れ条件や決定が変わっていれば取り込んでから PR を作り、取り込めないときは status を deviation にして返す
+- **後続の送り先の確認**: `gh pr create` の前に、PR 本文の「後続の作業」とプランの「範囲外」が送り先に挙げる issue の state を `gh issue view <N> -R neverclear86/digi-bonsai --json state` で確かめる。閉じていれば、新しい issue を起票するか開いている issue にコメントを投稿し、その URL を「後続の作業」に書く
 
 ## GitHub への書き込み
 - issue と PR のコメントは `.claude/scripts/post_comment.sh` で投稿する（マーカーを機械的に付ける）
@@ -67,6 +68,7 @@ disallowedTools: Agent, Skill, Artifact, SendFeedback, EnterWorktree, ListAgents
 <!-- ADAPT:commit -->
 - コミットは意味のまとまりごとに分け、メッセージは Conventional Commits の接頭辞（`feat:`、`fix:`、`docs:`、`chore:` など）に日本語の要約を続ける（CLAUDE.md の規約。直近の `git log --oneline` も `chore: リポジトリの初期構成を追加` の形）。本文の最後に、指示されたトレーラーの行を付ける
 <!-- /ADAPT:commit -->
+- 依頼文のトレーラーのモデル名が、実行環境が自分に指定する帰属の行（自分の system-reminder の `Co-Authored-By`）と食い違うときは、実行環境の指定に従う（指定が無ければ依頼文のトレーラーを使う）。この食い違いは PR 本文の「プランからの変更」で断らない
 - push は `git -C <作業ツリー> push -u origin <ブランチ>`。push 済みのブランチを rebase した後は `git -C <作業ツリー> push --force-with-lease` にする。force の push は他のコマンドと連結せず、1 回の Bash 呼び出しに 1 つだけ置く（許可 `Bash(git -C * push --force-with-lease*)`（`.claude/settings.json`）は呼び出しの全部の部分コマンドが許可に一致するときだけ効き、連結した呼び出しは auto モードの分類器（Git Destructive）に回って拒否されることがある）
 - PR は `gh pr create -R neverclear86/digi-bonsai --base main --head <ブランチ> --title "<コミットと同じ形の 1 行>" --body-file <スクラッチパッドのファイル>`。本文の書式は次のとおり。末尾に `Closes #<N>`（issue の「依存」節がこの PR で閉じると書く issue はすべて並べる）と、指示された生成表記の行を置く
 - 指摘への対応や rebase で push するときも、上の「PR を作る前の検査」を通してから push する

@@ -17,6 +17,8 @@ disallowedTools: Agent, Skill, Artifact, SendFeedback, EnterWorktree, ListAgents
 - `gh pr view <PR> -R neverclear86/digi-bonsai --json title,body,comments`（PR 本文、レビュー、指摘への対応。`--comments` は本文を落とすことがあるので使わない）
 - 承認済みのプラン（指示された issue コメントの URL。本文の後半は `<details>` に畳まれているので、そこまで読む）。プランが無い PR（tier none）では、代わりに PR 本文の「## 設計メモ」を読む
   - プランが成果物の全文を逐語で持ち、PR レビューが `diff` での一致を記録しているときは、プランは「決めたこと」と、触らないファイルの記述だけを読む（全文は PR の diff で読むので、プランの側では読み直さない）
+  - このときプランは `gh api repos/neverclear86/digi-bonsai/issues/comments/<ID> --jq .body | sed '/<details>/q'` で畳みの前（「決めたこと」と受け入れ条件の表）だけを取る。全文を取ってから読み分けない（取った全文が文脈に入る）
+  - 「触らないファイル」の記述が畳みの中にあるときは、`gh api repos/neverclear86/digi-bonsai/issues/comments/<ID> --jq .body | grep -n '触らない'` で行を引き、同じ取得に `| sed -n '<開始>,<終了>p'` を付けてその前後だけを取る
 - issue の本文（受け入れ条件）
 - 変更が CLAUDE.md の述べる事実に触れるときは CLAUDE.md（この定義は CLAUDE.md を読み込まずに起動する）
 - 差分の意味を確かめるために必要な範囲のソース。Bash の cwd（ユーザーの作業ツリー）は読むだけにし、build も編集もしない。Bash の cwd は呼び出しごとにここに戻るので、相対パスで書き込みをしない

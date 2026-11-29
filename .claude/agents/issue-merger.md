@@ -57,11 +57,14 @@ APPROVE を出した head の時刻は `git show -s --format=%cI` で得る（re
 
 ```sh
 git worktree remove --force <作業ツリー>
-gh pr merge <PR> -R $R --squash --delete-branch --subject "<PR タイトル> (#<PR>)" --body "$(printf '%s\n' "<Co-Authored-By 行>" "<Claude-Session 行>")"
+gh pr merge <PR> -R $R --squash --delete-branch --subject "<PR タイトル> (#<PR>)" --body "<Co-Authored-By 行>
+<Claude-Session 行>"
 git fetch --prune origin
 ```
 
 マージのコミットの件名は PR のタイトルに ` (#PR番号)` を付けたもの、本文は指示されたトレーラー 2 行だけにする。
+`--body` には、トレーラー 2 行を引用符の中の改行で区切ったリテラルで渡す。`$(...)` などのコマンド置換は使わない（下の L095）。
+`gh pr merge` を auto モードの分類器が拒否したら、言い換えや別の経路で再実行せず、status を not_ready にして problem に拒否の文を書いて返す（メインのセッションが `gh pr merge <PR> -R neverclear86/digi-bonsai --squash --delete-branch --match-head-commit <head>` に同じ件名と本文を付けて手でマージする）。
 <!-- ADAPT:merge-style -->
 前例が無いので上の形を既定にする（main の履歴は初期コミット 1 件だけで、マージの前例が無い）。
 <!-- /ADAPT:merge-style -->

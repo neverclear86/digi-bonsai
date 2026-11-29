@@ -50,6 +50,7 @@ disallowedTools: Agent, Skill, Artifact, SendFeedback, EnterWorktree, ListAgents
 
 ## コミットと PR
 - コミットは `feat:`、`fix:`、`docs:` の接頭辞と日本語の要約（直近の `git log --oneline` の形）。本文の最後に、指示されたトレーラーの行を付ける
+- 依頼文のトレーラーのモデル名が、実行環境が自分に指定する帰属の行（自分の system-reminder の `Co-Authored-By`）と食い違うときは、実行環境の指定に従う（指定が無ければ依頼文のトレーラーを使う）。この食い違いは PR 本文で断らない
 - push は `git -C <作業ツリー> push -u origin <ブランチ>`
 - PR は `gh pr create -R neverclear86/digi-bonsai --base main --head <ブランチ> --title "<コミットと同じ形の 1 行>" --body-file <スクラッチパッドのファイル>`。本文は次の形。末尾に `Closes #<N>` と、指示された生成表記の行を置く
 - 1 つの issue を複数の PR に分けるとき（ユーザーの決定で内容ごとに分けるとき、または受け入れ条件ごとに独立に戻せる変更に切れるとき）は、main に並べず GitHub の stacked PR で積む
